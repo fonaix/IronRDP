@@ -3169,7 +3169,6 @@ dependencies = [
  "ironrdp-rdpear",
  "ironrdp-rdpsec",
  "ironrdp-svc",
- "picky",
  "picky-asn1-der",
  "picky-asn1-x509",
  "picky-krb",
