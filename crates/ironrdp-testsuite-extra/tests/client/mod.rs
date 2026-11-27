@@ -20,6 +20,7 @@ mod network_characteristics;
 mod output_channel;
 mod rds;
 mod rdstls_redirection;
+mod redirection;
 mod remote_guard;
 mod svc_over_dvc;
 mod teams_geometry;
