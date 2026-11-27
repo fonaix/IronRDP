@@ -180,6 +180,7 @@ async fn callback_receives_initial_changed_and_reactivated_layouts() {
             kerberos_authenticated: false,
             rail_support_level: None,
             drawing_orders_color_depth: None,
+            pending_session_info: Default::default(),
             io_channel_id: IO_CHANNEL_ID,
             user_channel_id: USER_CHANNEL_ID,
             message_channel_id: None,
