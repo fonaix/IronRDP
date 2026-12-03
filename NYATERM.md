@@ -471,3 +471,30 @@ oversized messages, failed authentication and credential redaction.
 Live validation on November 27, 2026: the Windows NyaTerm helper connected
 to Ubuntu with GNOME Remote Desktop 50.2 and FreeRDP 3.32.1. RDSTLS handover
 completed and desktop frames arrived; the user confirmed the connection.
+
+
+## Byte-budgeted decoded desktop output
+
+`output_channel_with_pixel_budget` optionally caps decoded desktop output by
+bytes instead of relying only on event count. Desktop packing reserves an output
+slot and pixel lease before allocating, splits large updates into whole-row
+regions of at most 4 MiB, and retains the reservation after dequeueing. Consumers
+use `DesktopUpdate::into_parts_with_lease` to carry accounting through conversion,
+queueing and actual output writes. Shared leases do not clone pixel allocations;
+`DesktopUpdate` remains non-Clone. Aggregate snapshots expose current/peak
+reserved bytes and blocked waits without recording session contents.
+
+NyaTerm's helper uses a 64 MiB output budget, one conversion scratch allocation
+of at most 4 MiB, and a 256 KiB stdout buffer. This is not a process-RSS bound:
+the decoder's retained framebuffer, graphics caches and OS buffers are separate.
+The old output-channel and desktop-parts APIs remain available; legacy
+`into_parts` deliberately detaches accounting. Latest-only full-image delivery,
+RDP wire data, helper IPC and persisted formats are unchanged.
+
+Linux validation: `cargo test -p ironrdp-testsuite-extra --locked --test
+integration_tests_extra client::output_channel` passed 13 tests, covering
+retained/downstream lease ownership, clone ownership, peak/wait accounting,
+cancellation, closed consumers and existing drop policies. The NyaTerm helper
+using this local fork passed 108 unit and 12 lifecycle tests, including lease
+retention through buffered stdout flush and write failure. Live Windows/macOS
+sessions and GPU/display performance were not measured in this environment.
