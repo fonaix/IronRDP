@@ -3,7 +3,7 @@ use core::mem;
 use ironrdp_core::WriteBuf;
 use ironrdp_pdu::PduHint;
 use ironrdp_pdu::rdp::capability_sets::SERVER_CHANNEL_ID;
-use ironrdp_pdu::rdp::headers::ShareDataPdu;
+use ironrdp_pdu::rdp::headers::{ShareDataPdu, ShareDataPduType};
 use ironrdp_pdu::rdp::{finalization_messages, server_error_info};
 use tracing::{debug, warn};
 
@@ -243,6 +243,27 @@ impl Sequence for ConnectionFinalizationSequence {
                             self.monitor_layout = Some(monitor_layout);
                             ConnectionFinalizationState::WaitForResponse
                         }
+                        ShareDataPdu::Update(_)
+                        | ShareDataPdu::Pointer(_)
+                        | ShareDataPdu::PlaySound(_)
+                        | ShareDataPdu::StatusInfoPdu(_)
+                        | ShareDataPdu::Compressed {
+                            pdu_type: ShareDataPduType::Update
+                            | ShareDataPduType::Pointer
+                            | ShareDataPduType::PlaySound,
+                            ..
+                        } => {
+                            // Some servers (e.g. xrdp) start sending graphics
+                            // and auxiliary output before the Font Map PDU
+                            // completes the finalization sequence, which is
+                            // especially visible right after a Deactivate All
+                            // PDU (dynamic desktop resize). The graphical
+                            // output is superseded by a full redraw once the
+                            // reactivation finishes, so discard it and keep
+                            // waiting for the remaining finalization PDUs.
+                            debug!("Ignoring output PDU during connection finalization");
+                            ConnectionFinalizationState::WaitForResponse
+                        }
                         ShareDataPdu::FontMap(_) => {
                             // https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/023f1e69-cfe8-4ee6-9ee0-7e759fb4e4ee
                             //
@@ -253,7 +274,19 @@ impl Sequence for ConnectionFinalizationSequence {
 
                             ConnectionFinalizationState::Finished
                         }
-                        _ => return Err(general_err!("unexpected server message")),
+                        pdu => {
+                            // The client has already sent the Font List PDU, so
+                            // every server PDU at this point is informational
+                            // and requires no action to complete the
+                            // finalization sequence. Real-world servers (e.g.
+                            // xrdp) interleave arbitrary output and auxiliary
+                            // PDUs here, especially right after a Deactivate
+                            // All PDU emitted for a dynamic desktop resize;
+                            // aborting the whole session on them is neither
+                            // required by the protocol nor interoperable.
+                            warn!(pdu = pdu.as_short_name(), "Ignoring unexpected PDU during connection finalization");
+                            ConnectionFinalizationState::WaitForResponse
+                        }
                     };
 
                     (Written::Nothing, next_state)
