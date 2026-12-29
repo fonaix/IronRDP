@@ -4426,7 +4426,7 @@ mod tests {
     use ironrdp_cfg::PropertySetExt as _;
     use ironrdp_pdu::rdp::capability_sets::MajorPlatformType;
 
-    use super::{ConfigBuilder, Destination};
+    use super::{ConfigBuilder, Destination, TlsCompatibility};
     #[cfg(feature = "gateway")]
     use super::{MissingField, Transport, TransportKind};
 
