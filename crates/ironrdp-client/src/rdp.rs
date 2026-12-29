@@ -4205,7 +4205,7 @@ async fn connect_direct(
             Err(error) if tls_compatibility_retryable(&error) => {
                 let mut legacy = config.clone();
                 legacy.tls_compatibility = TlsCompatibility::Legacy;
-                warn!("modern TLS negotiation failed, retrying with the legacy compatibility profile");
+                warn!(error = %error.report(), "modern TLS negotiation failed, retrying with the legacy compatibility profile");
                 return Box::pin(connect_direct(
                     &legacy,
                     input_sender,
@@ -4311,7 +4311,10 @@ async fn connect_direct(
 
 #[cfg(feature = "dual-tls")]
 fn tls_compatibility_retryable(error: &ironrdp_connector::ConnectorError) -> bool {
-    let text = error.to_string().to_ascii_lowercase();
+    // ConnectorError's Display intentionally renders only its outer context. The
+    // Windows Schannel reset and OpenSSL handshake details are sources, so use the
+    // bounded error report to avoid missing the exact compatibility failure.
+    let text = error.report().to_string().to_ascii_lowercase();
     text.contains("[tls upgrade]")
         && !text.contains("certificate")
         && !text.contains("callback")
@@ -8611,6 +8614,31 @@ mod tests {
             x_position: x,
             y_position: y,
         })
+    }
+
+    #[cfg(feature = "dual-tls")]
+    #[test]
+    fn tls_compatibility_retry_reads_source_chain_without_relaxing_certificate_errors() {
+        let reset = <ironrdp_connector::ConnectorError as ironrdp_connector::ConnectorErrorExt>::custom(
+            "TLS upgrade",
+            io::Error::new(
+                io::ErrorKind::ConnectionReset,
+                "An existing connection was forcibly closed by the remote host. (os error 10054)",
+            ),
+        );
+        assert!(tls_compatibility_retryable(&reset));
+
+        let certificate = <ironrdp_connector::ConnectorError as ironrdp_connector::ConnectorErrorExt>::custom(
+            "TLS upgrade",
+            io::Error::other("certificate verify failed"),
+        );
+        assert!(!tls_compatibility_retryable(&certificate));
+
+        let unrelated = <ironrdp_connector::ConnectorError as ironrdp_connector::ConnectorErrorExt>::custom(
+            "connection",
+            io::Error::new(io::ErrorKind::ConnectionReset, "connection reset"),
+        );
+        assert!(!tls_compatibility_retryable(&unrelated));
     }
 
     #[test]
