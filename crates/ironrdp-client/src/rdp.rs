@@ -91,7 +91,7 @@ use ironrdp_rdpewa::{RdpewaClient, RdpewaClientListener};
 #[cfg(all(windows, feature = "webauthn"))]
 use ironrdp_rdpewa_native::{WindowsRdpewaBackend, WindowsRdpewaSessionState};
 
-use crate::config::{Config, RDCleanPathConfig, Transport};
+use crate::config::{Config, RDCleanPathConfig, TlsCompatibility, Transport};
 use crate::rail::{RailClient, RailControlEvent, RailEvent, RailInputEvent, RailSvcMessages};
 use ironrdp_rail::pdu::{ExecutePdu, ExecuteResultPdu};
 
@@ -4187,6 +4187,39 @@ async fn connect_direct(
     rdpdr_factory: RdpdrFactoryRef<'_>,
     auto_reconnect_cookie: Option<&ServerAutoReconnect>,
 ) -> ConnectorResult<ConnectOutput> {
+    #[cfg(feature = "dual-tls")]
+    if config.tls_compatibility() == TlsCompatibility::Auto {
+        let mut modern = config.clone();
+        modern.tls_compatibility = TlsCompatibility::Modern;
+        match Box::pin(connect_direct(
+            &modern,
+            input_sender,
+            output_event_sender,
+            cliprdr_factory,
+            rdpdr_factory,
+            auto_reconnect_cookie,
+        ))
+        .await
+        {
+            Ok(output) => return Ok(output),
+            Err(error) if tls_compatibility_retryable(&error) => {
+                let mut legacy = config.clone();
+                legacy.tls_compatibility = TlsCompatibility::Legacy;
+                warn!("modern TLS negotiation failed, retrying with the legacy compatibility profile");
+                return Box::pin(connect_direct(
+                    &legacy,
+                    input_sender,
+                    output_event_sender,
+                    cliprdr_factory,
+                    rdpdr_factory,
+                    auto_reconnect_cookie,
+                ))
+                .await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+
     #[cfg(feature = "nano")]
     if let Some((stream, client_addr)) = crate::nano_bridge::open(config).await {
         let connector = build_connector(
@@ -4274,6 +4307,20 @@ async fn connect_direct(
         framed, connector, config, timer, udp_peer,
     ))
     .await
+}
+
+#[cfg(feature = "dual-tls")]
+fn tls_compatibility_retryable(error: &ironrdp_connector::ConnectorError) -> bool {
+    let text = error.to_string().to_ascii_lowercase();
+    text.contains("[tls upgrade]")
+        && !text.contains("certificate")
+        && !text.contains("callback")
+        && (text.contains("handshake")
+            || text.contains("connection reset")
+            || text.contains("forcibly closed")
+            || text.contains("os error 10054")
+            || text.contains("unexpected eof")
+            || text.contains("alert"))
 }
 
 /// Opens the TCP connection of a direct transport.
@@ -4950,6 +4997,32 @@ where
         // The UDP transport presents the same server certificate, so it is validated the same way.
         let callback =
             redirection_certificate_callback(config).or_else(|| config.certificate_validation_callback().cloned());
+        #[cfg(feature = "dual-tls")]
+        let tls_upgrade = {
+            let backend = match config.tls_compatibility() {
+                TlsCompatibility::Legacy => ironrdp_tls::TlsBackend::Native,
+                TlsCompatibility::Modern | TlsCompatibility::Auto => ironrdp_tls::TlsBackend::Rustls,
+            };
+            if let Some(callback) = callback.clone() {
+                ironrdp_tls::upgrade_with_backend_callback(
+                    initial_stream,
+                    config.destination.name(),
+                    &config.destination.to_string(),
+                    callback,
+                    backend,
+                )
+                .await
+            } else {
+                ironrdp_tls::upgrade_with_backend(
+                    initial_stream,
+                    config.destination.name(),
+                    config.certificate_validation(),
+                    backend,
+                )
+                .await
+            }
+        };
+        #[cfg(not(feature = "dual-tls"))]
         let tls_upgrade = if let Some(callback) = callback.clone() {
             ironrdp_tls::upgrade_with_certificate_validation_callback_for_endpoint(
                 initial_stream,

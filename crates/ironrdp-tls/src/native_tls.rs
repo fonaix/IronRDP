@@ -26,6 +26,12 @@ where
 {
     let mut tls_stream = {
         let mut builder = tokio_native_tls::native_tls::TlsConnector::builder();
+        // The native provider is used for the compatibility profile. Schannel on
+        // Windows 7 and the corresponding platform providers on Unix still need
+        // to be allowed to negotiate the protocol and cipher suites that modern
+        // rustls deliberately omits.
+        builder.min_protocol_version(Some(tokio_native_tls::native_tls::Protocol::Tlsv10));
+        builder.max_protocol_version(Some(tokio_native_tls::native_tls::Protocol::Tlsv12));
         if certificate_validation == CertificateValidation::DangerouslyAcceptInvalidCertificate {
             builder.danger_accept_invalid_certs(true);
             builder.danger_accept_invalid_hostnames(true);
@@ -50,7 +56,6 @@ where
     Ok((tls_stream, tls_cert))
 }
 
-/// The `native-tls` backend cannot safely expose a certificate-validation callback.
 pub async fn upgrade_with_certificate_validation_callback<S>(
     stream: S,
     server_name: &str,
@@ -59,13 +64,9 @@ pub async fn upgrade_with_certificate_validation_callback<S>(
 where
     S: Unpin + AsyncRead + AsyncWrite,
 {
-    let _ = (stream, server_name, callback);
-    Err(io::Error::other(
-        "certificate validation callbacks require the rustls backend",
-    ))
+    upgrade_with_certificate_validation_callback_for_endpoint(stream, server_name, server_name, callback).await
 }
 
-/// The `native-tls` backend cannot safely expose a certificate-validation callback.
 pub async fn upgrade_with_certificate_validation_callback_for_endpoint<S>(
     stream: S,
     server_name: &str,
@@ -75,8 +76,32 @@ pub async fn upgrade_with_certificate_validation_callback_for_endpoint<S>(
 where
     S: Unpin + AsyncRead + AsyncWrite,
 {
-    let _ = endpoint;
-    upgrade_with_certificate_validation_callback(stream, server_name, callback).await
+    let mut builder = tokio_native_tls::native_tls::TlsConnector::builder();
+    builder.min_protocol_version(Some(tokio_native_tls::native_tls::Protocol::Tlsv10));
+    builder.max_protocol_version(Some(tokio_native_tls::native_tls::Protocol::Tlsv12));
+    // Native TLS does not expose a certificate callback during the handshake.
+    // Establish the encrypted channel first, then ask the caller to authorize
+    // the exact leaf certificate before IronRDP sends any RDP credentials.
+    builder.danger_accept_invalid_certs(true);
+    builder.danger_accept_invalid_hostnames(true);
+    let connector = builder
+        .build()
+        .map(tokio_native_tls::TlsConnector::from)
+        .map_err(io::Error::other)?;
+    let mut tls_stream = connector.connect(server_name, stream).await.map_err(io::Error::other)?;
+    tls_stream.flush().await?;
+    let der = peer_certificate_der(&tls_stream)?;
+    if !(callback)(&der, endpoint, "legacy TLS certificate validation") {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "certificate rejected by callback",
+        ));
+    }
+    let certificate = {
+        use x509_cert::der::Decode as _;
+        x509_cert::Certificate::from_der(&der).map_err(io::Error::other)?
+    };
+    Ok((tls_stream, certificate))
 }
 
 /// The peer's leaf certificate as the platform TLS library returns it.

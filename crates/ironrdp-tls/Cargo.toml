@@ -43,6 +43,9 @@ rustls-no-provider = [
     "dep:x509-cert",
     "tokio/io-util",
 ]
+# Compile both TLS implementations so a client can retry an old Schannel/OpenSSL
+# handshake after the modern rustls profile is rejected by an older RDP server.
+dual-tls = ["rustls", "native-tls"]
 # Shared rustls verifier support without selecting rustls as this crate's stream backend.
 # This lets an RDP-UDP sideband use rustls alongside a native-tls primary transport.
 rustls-verifier = [

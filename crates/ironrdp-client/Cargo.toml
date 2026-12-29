@@ -30,6 +30,10 @@ rustls = [
     "ironrdp-tokio/reqwest-rustls-aws-lc-rs",
 ]
 
+# Compile rustls and the platform TLS provider together so an embedder can
+# retry an old RDP server with a legacy-compatible handshake profile.
+dual-tls = ["rustls", "native-tls", "ironrdp-tls/dual-tls"]
+
 native-tls = [
     "ironrdp-tls/native-tls",
     "tokio-tungstenite/native-tls",

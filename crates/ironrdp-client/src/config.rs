@@ -108,6 +108,18 @@ pub enum SspiBackend {
     Windows,
 }
 
+/// TLS profile used by the direct RDP transport.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TlsCompatibility {
+    /// Use the modern rustls profile only.
+    #[default]
+    Modern,
+    /// Use the platform TLS provider with legacy protocol and cipher support.
+    Legacy,
+    /// Try Modern once, then retry a TLS-handshake compatibility failure with Legacy.
+    Auto,
+}
+
 impl Default for SspiBackend {
     fn default() -> Self {
         if cfg!(all(windows, feature = "native-sspi")) {
@@ -185,6 +197,7 @@ pub struct Config {
     pub(crate) direct_stream_gateway_fallback: bool,
     pub(crate) certificate_validation: ironrdp_tls::CertificateValidation,
     pub(crate) certificate_validation_callback: Option<ironrdp_tls::CertificateValidationCallback>,
+    pub(crate) tls_compatibility: TlsCompatibility,
     #[cfg(feature = "entra-auth")]
     pub(crate) entra_auth: Option<Arc<crate::entra::EntraAuthSession>>,
     #[cfg(all(feature = "gateway", feature = "entra-auth"))]
@@ -312,6 +325,11 @@ impl Config {
     /// Optional exception handler for an otherwise-invalid server certificate.
     pub fn certificate_validation_callback(&self) -> Option<&ironrdp_tls::CertificateValidationCallback> {
         self.certificate_validation_callback.as_ref()
+    }
+
+    /// TLS compatibility profile used by direct connections.
+    pub fn tls_compatibility(&self) -> TlsCompatibility {
+        self.tls_compatibility
     }
 
     #[cfg(feature = "vmconnect")]
@@ -1338,6 +1356,7 @@ pub struct ConfigBuilder {
     enable_credssp: Option<bool>,
     certificate_validation: Option<ironrdp_tls::CertificateValidation>,
     certificate_validation_callback: Option<ironrdp_tls::CertificateValidationCallback>,
+    tls_compatibility: TlsCompatibility,
     keyboard_type: Option<ironrdp_pdu::gcc::KeyboardType>,
     keyboard_subtype: Option<u32>,
     keyboard_functional_keys_count: Option<u32>,
@@ -1984,6 +2003,13 @@ impl ConfigBuilder {
         callback: ironrdp_tls::CertificateValidationCallback,
     ) -> Self {
         self.certificate_validation_callback = Some(callback);
+        self
+    }
+
+    /// Select the TLS compatibility profile used by direct RDP connections.
+    #[must_use]
+    pub fn with_tls_compatibility(mut self, compatibility: TlsCompatibility) -> Self {
+        self.tls_compatibility = compatibility;
         self
     }
 
@@ -3755,6 +3781,7 @@ impl ConfigBuilder {
             direct_stream_gateway_fallback: self.direct_stream_gateway_fallback.unwrap_or(true),
             certificate_validation,
             certificate_validation_callback: self.certificate_validation_callback,
+            tls_compatibility: self.tls_compatibility,
             #[cfg(feature = "entra-auth")]
             entra_auth: self.entra_auth,
             #[cfg(all(feature = "gateway", feature = "entra-auth"))]

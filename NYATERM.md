@@ -1,5 +1,20 @@
 # NyaTerm fork notes
 
+## Automatic legacy TLS compatibility for old RDP Schannel servers (2026-12-29)
+
+The client can compile rustls and the platform TLS provider together. Direct RDP
+connections using `TlsCompatibility::Auto` run the modern rustls handshake first,
+then create a fresh TCP connection and retry once with the native TLS provider
+when the peer resets or rejects the TLS handshake before certificate or CredSSP
+processing. The legacy provider permits TLS 1.0 through TLS 1.2, which lets
+Windows Schannel on Windows 7 select its older protocol and cipher suites.
+CredSSP, NLA and certificate decisions remain enabled. Standard RDP security is
+never selected by this fallback.
+
+Validation: Linux x86_64, Rust 1.94.1; `cargo check -p ironrdp-client
+--features dual-tls` passed. Real Windows 7, macOS and native-provider
+interoperability remain manual validation steps.
+
 ## Early activation session notifications (2026-11-27)
 
 Capability exchange and connection finalization retain decoded Save Session Info
