@@ -4955,6 +4955,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tls_compatibility_defaults_to_modern_and_can_be_selected() {
+        assert_eq!(ConfigBuilder::new().tls_compatibility, TlsCompatibility::Modern);
+        assert_eq!(
+            ConfigBuilder::new()
+                .with_tls_compatibility(TlsCompatibility::Auto)
+                .tls_compatibility,
+            TlsCompatibility::Auto
+        );
+    }
+
     #[cfg(feature = "webauthn")]
     #[test]
     fn property_set_disables_webauthn_redirection() {
